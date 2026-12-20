@@ -113,7 +113,11 @@ fun RenAiApp(
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
             != PackageManager.PERMISSION_GRANTED
         ) {
-            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            try {
+                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } catch (_: Exception) {
+                viewModel.showMessage("Notification permission can be enabled later in Android Settings.")
+            }
         }
     }
 

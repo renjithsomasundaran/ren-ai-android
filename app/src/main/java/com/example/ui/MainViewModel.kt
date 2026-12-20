@@ -149,9 +149,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val selectedFileImageName: StateFlow<String?> = _selectedFileImageName.asStateFlow()
     private var selectedFileBitmap: Bitmap? = null
 
-    // Briefing state
+    // Briefing state (live stream held in memory to avoid per-token disk writes)
     private val _isGeneratingBriefing = MutableStateFlow(false)
     val isGeneratingBriefing: StateFlow<Boolean> = _isGeneratingBriefing.asStateFlow()
+    private val _briefingLivePreview = MutableStateFlow("")
+    val briefingLivePreview: StateFlow<String> = _briefingLivePreview.asStateFlow()
 
     private var activeAgentJob: Job? = null
     private var briefingJob: Job? = null
@@ -202,7 +204,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun copyToClipboard(label: String, text: String) {
-        val clipboard = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val clipboard = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            ?: run {
+                showMessage("Clipboard unavailable on this device")
+                return
+            }
         clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
         showMessage("Copied to clipboard")
     }
@@ -249,6 +255,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _isGeneratingJobDoc.value = false
         _isFileAnalyzing.value = false
         _isGeneratingBriefing.value = false
+        _briefingLivePreview.value = ""
         _agentStatus.value = AgentStatus.Idle
         viewModelScope.launch {
             repository.logTask(
@@ -518,7 +525,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 label = args["label"] ?: "REN AI Timer"
             )
             "create_reminder" -> {
-                val mins = args["minutesFromNow"]?.toLongOrNull() ?: 60L
+                val mins = (args["minutesFromNow"]?.toLongOrNull() ?: 60L).coerceIn(1L, 525_600L)
                 val title = args["title"] ?: command
                 val notes = args["notes"].orEmpty()
                 val dueAt = System.currentTimeMillis() + mins * 60_000L
@@ -534,7 +541,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 AgentExecutionResult(true, "Note saved locally", title)
             }
             "create_calendar_event" -> {
-                val mins = args["minutesFromNow"]?.toLongOrNull() ?: 60L
+                val mins = (args["minutesFromNow"]?.toLongOrNull() ?: 60L).coerceIn(0L, 525_600L)
                 executor.createCalendarEvent(
                     title = args["title"] ?: command,
                     description = args["description"].orEmpty(),
@@ -1004,16 +1011,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             try {
                 repository.prefs.incrementApiCallCount()
+                _briefingLivePreview.value = ""
                 val out = geminiClient.streamTextTask(prompt) { partial ->
-                    viewModelScope.launch {
-                        repository.prefs.updateSettings { it.copy(lastBriefing = partial) }
-                    }
+                    _briefingLivePreview.value = partial
                 }
                 repository.prefs.updateSettings { it.copy(lastBriefing = out) }
+                _briefingLivePreview.value = ""
                 showMessage("Daily briefing updated")
             } catch (e: CancellationException) {
+                _briefingLivePreview.value = ""
                 throw e
             } catch (e: Exception) {
+                _briefingLivePreview.value = ""
                 showMessage("Briefing failed: ${e.localizedMessage ?: "error"}")
             } finally {
                 _isGeneratingBriefing.value = false

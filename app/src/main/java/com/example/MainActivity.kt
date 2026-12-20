@@ -24,7 +24,7 @@ class MainActivity : FragmentActivity() {
         // STEP 1: Configure Firebase App Check with launch intent before any UI or Firebase operations
         configureAppCheck(this, intent)
 
-        NotificationHelper.ensureChannels(this)
+        runCatching { NotificationHelper.ensureChannels(this) }
 
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),

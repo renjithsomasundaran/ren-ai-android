@@ -193,25 +193,31 @@ fun DeviceControlScreen(
                 Spacer(Modifier.height(10.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     QuickSettingTile(Icons.Rounded.Wifi, "Wi-Fi", Modifier.weight(1f)) {
-                        viewModel.executor.openDeviceSettings("wifi")
+                        val res = viewModel.executor.openDeviceSettings("wifi")
+                        if (!res.success) viewModel.showMessage(res.summary)
                     }
                     QuickSettingTile(Icons.Rounded.Bluetooth, "Bluetooth", Modifier.weight(1f)) {
-                        viewModel.executor.openDeviceSettings("bluetooth")
+                        val res = viewModel.executor.openDeviceSettings("bluetooth")
+                        if (!res.success) viewModel.showMessage(res.summary)
                     }
                     QuickSettingTile(Icons.Rounded.NetworkCell, "Mobile", Modifier.weight(1f)) {
-                        viewModel.executor.openDeviceSettings("network")
+                        val res = viewModel.executor.openDeviceSettings("network")
+                        if (!res.success) viewModel.showMessage(res.summary)
                     }
                 }
                 Spacer(Modifier.height(8.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     QuickSettingTile(Icons.Rounded.PhotoLibrary, "Gallery", Modifier.weight(1f)) {
-                        viewModel.executor.openGallery()
+                        val res = viewModel.executor.openGallery()
+                        if (!res.success) viewModel.showMessage(res.summary)
                     }
                     QuickSettingTile(Icons.Rounded.Phone, "Dialer", Modifier.weight(1f)) {
-                        viewModel.executor.openDialer("")
+                        val res = viewModel.executor.openDialer("")
+                        if (!res.success) viewModel.showMessage(res.summary)
                     }
                     QuickSettingTile(Icons.Rounded.Settings, "App Info", Modifier.weight(1f)) {
-                        viewModel.executor.openAppSettings()
+                        val res = viewModel.executor.openAppSettings()
+                        if (!res.success) viewModel.showMessage(res.summary)
                     }
                 }
             }

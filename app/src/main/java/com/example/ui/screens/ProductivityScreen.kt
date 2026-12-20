@@ -55,6 +55,8 @@ fun ProductivityScreen(
     val reminders by viewModel.reminders.collectAsStateWithLifecycle()
     val notes by viewModel.notes.collectAsStateWithLifecycle()
     val isBriefing by viewModel.isGeneratingBriefing.collectAsStateWithLifecycle()
+    val briefingLivePreview by viewModel.briefingLivePreview.collectAsStateWithLifecycle()
+    val displayedBriefing = briefingLivePreview.ifBlank { settings.lastBriefing }
 
     var remTitle by rememberSaveable { mutableStateOf("") }
     var remMins by rememberSaveable { mutableStateOf("60") }
@@ -92,10 +94,10 @@ fun ProductivityScreen(
                         Text("Generate")
                     }
                 }
-                if (settings.lastBriefing.isNotBlank()) {
+                if (displayedBriefing.isNotBlank()) {
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        settings.lastBriefing,
+                        displayedBriefing,
                         fontFamily = NotoSansMalayalamFontFamily,
                         style = MaterialTheme.typography.bodySmall
                     )

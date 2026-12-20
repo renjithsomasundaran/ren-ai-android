@@ -31,8 +31,13 @@ class VoiceManager(private val context: Context) {
     val voiceError: StateFlow<String?> = _voiceError.asStateFlow()
 
     init {
-        tts = TextToSpeech(context.applicationContext) { status ->
-            ttsReady = status == TextToSpeech.SUCCESS
+        tts = try {
+            TextToSpeech(context.applicationContext) { status ->
+                ttsReady = status == TextToSpeech.SUCCESS
+            }
+        } catch (_: Exception) {
+            ttsReady = false
+            null
         }
     }
 

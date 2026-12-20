@@ -56,8 +56,9 @@ abstract class RenAiDatabase : RoomDatabase() {
         override fun onCreate(db: SupportSQLiteDatabase) {
             super.onCreate(db)
             CoroutineScope(Dispatchers.IO).launch {
-                val database = getInstance(context)
-                // Seed owner profile & language preferences (strictly local, user-editable)
+                try {
+                    val database = INSTANCE ?: getInstance(context)
+                    // Seed owner profile & language preferences (strictly local, user-editable)
                 val initialMemory = listOf(
                     MemoryItemEntity(
                         category = "PROFILE",
@@ -134,14 +135,17 @@ abstract class RenAiDatabase : RoomDatabase() {
                 starterWorkflows.forEach { database.workflowDao().insert(it) }
 
                 // Welcome message introducing REN AI in natural Malayalam + English
-                database.chatDao().insert(
-                    ChatMessageEntity(
-                        role = "assistant",
-                        content = "നമസ്കാരം! ഞാൻ REN AI — നിങ്ങളുടെ പേഴ്സണൽ മൊബൈൽ ഏജന്റ്.\n\nമലയാളത്തിലോ ഇംഗ്ലീഷിലോ വോയിസായോ ടെക്സ്റ്റായോ നിർദ്ദേശങ്ങൾ നൽകാം. ആപ്പുകൾ തുറക്കുക, അലാറം/റിമൈൻഡർ സെറ്റ് ചെയ്യുക, ഫ്ലാഷ്‌ലൈറ്റ്, മെസേജ് ഡ്രാഫ്റ്റ്, ജോബ് സെർച്ച്, കണ്ടന്റ് സൃഷ്ടി എന്നിവ ഞാൻ സഹായിക്കാം.",
-                        mode = "ACTION",
-                        toolStatus = "READY"
+                    database.chatDao().insert(
+                        ChatMessageEntity(
+                            role = "assistant",
+                            content = "നമസ്കാരം! ഞാൻ REN AI — നിങ്ങളുടെ പേഴ്സണൽ മൊബൈൽ ഏജന്റ്.\n\nമലയാളത്തിലോ ഇംഗ്ലീഷിലോ വോയിസായോ ടെക്സ്റ്റായോ നിർദ്ദേശങ്ങൾ നൽകാം. ആപ്പുകൾ തുറക്കുക, അലാറം/റിമൈൻഡർ സെറ്റ് ചെയ്യുക, ഫ്ലാഷ്‌ലൈറ്റ്, മെസേജ് ഡ്രാഫ്റ്റ്, ജോബ് സെർച്ച്, കണ്ടന്റ് സൃഷ്ടി എന്നിവ ഞാൻ സഹായിക്കാം.",
+                            mode = "ACTION",
+                            toolStatus = "READY"
+                        )
                     )
-                )
+                } catch (_: Exception) {
+                    // Fail safely on first-run seed errors; app continues with empty local state.
+                }
             }
         }
     }

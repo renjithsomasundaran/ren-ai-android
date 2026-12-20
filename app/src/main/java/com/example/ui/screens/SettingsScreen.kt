@@ -24,6 +24,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -33,8 +34,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.BuildConfig
 import com.example.agent.AgentMode
 import com.example.ui.MainViewModel
+import com.google.firebase.FirebaseApp
 import com.example.ui.components.GlassCard
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.AmberAlert
@@ -52,12 +55,16 @@ fun SettingsScreen(
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     var assistantName by rememberSaveable(settings.assistantName) { mutableStateOf(settings.assistantName) }
     var ownerName by rememberSaveable(settings.ownerName) { mutableStateOf(settings.ownerName) }
+    var voiceRateDraft by rememberSaveable(settings.voiceRate) { mutableFloatStateOf(settings.voiceRate) }
     var showClearMemoryDialog by remember { mutableStateOf(false) }
 
     val biometricSupported = remember(context) {
         BiometricManager.from(context).canAuthenticate(
             BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL
         ) == BiometricManager.BIOMETRIC_SUCCESS
+    }
+    val firebaseInitialized = remember(context) {
+        runCatching { FirebaseApp.getApps(context).isNotEmpty() }.getOrDefault(false)
     }
 
     LazyColumn(
@@ -159,10 +166,14 @@ fun SettingsScreen(
                         onCheckedChange = { enabled -> viewModel.updateSettings { it.copy(voiceOutputEnabled = enabled) } }
                     )
                 }
-                Text("Voice speed: ${"%.1f".format(settings.voiceRate)}x", style = MaterialTheme.typography.bodySmall)
+                Text("Voice speed: ${"%.1f".format(voiceRateDraft)}x", style = MaterialTheme.typography.bodySmall)
                 Slider(
-                    value = settings.voiceRate,
-                    onValueChange = { r -> viewModel.updateSettings { it.copy(voiceRate = r) } },
+                    value = voiceRateDraft,
+                    onValueChange = { r -> voiceRateDraft = r },
+                    onValueChangeFinished = {
+                        val clamped = voiceRateDraft.coerceIn(0.7f, 1.4f)
+                        viewModel.updateSettings { it.copy(voiceRate = clamped) }
+                    },
                     valueRange = 0.7f..1.4f
                 )
                 Row(
@@ -256,7 +267,11 @@ fun SettingsScreen(
             GlassCard {
                 Text("Integration Status", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(8.dp))
-                IntegrationRow("Firebase AI Logic + App Check", "Active", SignalGreen)
+                IntegrationRow(
+                    "Firebase AI Logic + App Check",
+                    if (firebaseInitialized) "Initialized" else "Not configured",
+                    if (firebaseInitialized) SignalGreen else AmberAlert
+                )
                 IntegrationRow("Local Room DB & DataStore", "Active", SignalGreen)
                 IntegrationRow("Voice (SpeechRecognizer + TTS)", "Active", SignalGreen)
                 IntegrationRow("WorkManager Scheduling", "Active", SignalGreen)
@@ -264,6 +279,12 @@ fun SettingsScreen(
                 IntegrationRow("Gmail / Calendar / Drive OAuth", "Intents active", CyberPurple)
                 IntegrationRow("MediaProjection Screen Capture", "Photo Picker active", CyberPurple)
                 IntegrationRow("Gemini Image/Video Gen", "Prompts ready (Blaze needed)", CyberPurple)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "REN AI v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
 

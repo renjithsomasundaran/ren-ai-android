@@ -26,8 +26,8 @@ import java.nio.charset.StandardCharsets
 
 class DeviceActionExecutor(private val context: Context) {
 
-    private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-    private val cameraManager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+    private val audioManager: AudioManager? = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    private val cameraManager: CameraManager? = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
     @Volatile
     private var torchEnabled = false
     private var activeTorchCameraId: String? = null
@@ -68,9 +68,10 @@ class DeviceActionExecutor(private val context: Context) {
 
     fun registerTorchObserver(listener: (Boolean) -> Unit) {
         onTorchStateChanged = listener
+        val cm = cameraManager ?: return
         if (!torchCallbackRegistered) {
             try {
-                cameraManager.registerTorchCallback(torchCallback, Handler(Looper.getMainLooper()))
+                cm.registerTorchCallback(torchCallback, Handler(Looper.getMainLooper()))
                 torchCallbackRegistered = true
             } catch (_: Exception) {
             }
@@ -81,7 +82,7 @@ class DeviceActionExecutor(private val context: Context) {
         onTorchStateChanged = null
         if (torchCallbackRegistered) {
             try {
-                cameraManager.unregisterTorchCallback(torchCallback)
+                cameraManager?.unregisterTorchCallback(torchCallback)
             } catch (_: Exception) {
             }
             torchCallbackRegistered = false
@@ -97,7 +98,11 @@ class DeviceActionExecutor(private val context: Context) {
     }
 
     fun readDeviceSnapshot(): DeviceSnapshot {
-        val batteryIntent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val batteryIntent = try {
+            context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        } catch (_: Exception) {
+            null
+        }
         val level = batteryIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
         val scale = batteryIntent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
         val pct = if (level >= 0 && scale > 0) (level * 100) / scale else -1
@@ -111,7 +116,12 @@ class DeviceActionExecutor(private val context: Context) {
             else -> "Battery"
         }
         val tempTenths = batteryIntent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0
-        val hasFlash = context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_FLASH)
+        val hasFlash = try {
+            context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_FLASH)
+        } catch (_: Exception) {
+            false
+        }
+        val am = audioManager
         return DeviceSnapshot(
             batteryPercent = pct,
             isCharging = isCharging,
@@ -119,12 +129,12 @@ class DeviceActionExecutor(private val context: Context) {
             chargingSource = source,
             flashlightOn = torchEnabled,
             hasFlash = hasFlash,
-            mediaVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC),
-            maxMediaVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1),
-            ringVolume = audioManager.getStreamVolume(AudioManager.STREAM_RING),
-            maxRingVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_RING).coerceAtLeast(1),
-            alarmVolume = audioManager.getStreamVolume(AudioManager.STREAM_ALARM),
-            maxAlarmVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_ALARM).coerceAtLeast(1)
+            mediaVolume = runCatching { am?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 0 }.getOrDefault(0),
+            maxMediaVolume = runCatching { am?.getStreamMaxVolume(AudioManager.STREAM_MUSIC)?.coerceAtLeast(1) ?: 1 }.getOrDefault(1),
+            ringVolume = runCatching { am?.getStreamVolume(AudioManager.STREAM_RING) ?: 0 }.getOrDefault(0),
+            maxRingVolume = runCatching { am?.getStreamMaxVolume(AudioManager.STREAM_RING)?.coerceAtLeast(1) ?: 1 }.getOrDefault(1),
+            alarmVolume = runCatching { am?.getStreamVolume(AudioManager.STREAM_ALARM) ?: 0 }.getOrDefault(0),
+            maxAlarmVolume = runCatching { am?.getStreamMaxVolume(AudioManager.STREAM_ALARM)?.coerceAtLeast(1) ?: 1 }.getOrDefault(1)
         )
     }
 
@@ -341,13 +351,15 @@ class DeviceActionExecutor(private val context: Context) {
     }
 
     fun setFlashlight(enabled: Boolean): AgentExecutionResult {
+        val cm = cameraManager
+            ?: return AgentExecutionResult(false, "Camera service unavailable on this device.")
         return try {
-            val cameraId = activeTorchCameraId ?: cameraManager.cameraIdList.firstOrNull { id ->
-                cameraManager.getCameraCharacteristics(id)
+            val cameraId = activeTorchCameraId ?: cm.cameraIdList.firstOrNull { id ->
+                cm.getCameraCharacteristics(id)
                     .get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
             }?.also { activeTorchCameraId = it }
                 ?: return AgentExecutionResult(false, "No camera flashlight detected on this device.")
-            cameraManager.setTorchMode(cameraId, enabled)
+            cm.setTorchMode(cameraId, enabled)
             torchEnabled = enabled
             AgentExecutionResult(true, if (enabled) "Flashlight turned ON" else "Flashlight turned OFF")
         } catch (e: Exception) {
@@ -356,15 +368,17 @@ class DeviceActionExecutor(private val context: Context) {
     }
 
     fun adjustVolume(stream: String, percent: Int): AgentExecutionResult {
+        val am = audioManager
+            ?: return AgentExecutionResult(false, "Audio service unavailable on this device.")
         val streamType = when (stream.lowercase()) {
             "ring", "ringer" -> AudioManager.STREAM_RING
             "alarm" -> AudioManager.STREAM_ALARM
             else -> AudioManager.STREAM_MUSIC
         }
-        val max = audioManager.getStreamMaxVolume(streamType).coerceAtLeast(1)
+        val max = am.getStreamMaxVolume(streamType).coerceAtLeast(1)
         val target = ((percent.coerceIn(0, 100) / 100f) * max).toInt()
         return try {
-            audioManager.setStreamVolume(streamType, target, AudioManager.FLAG_SHOW_UI)
+            am.setStreamVolume(streamType, target, AudioManager.FLAG_SHOW_UI)
             AgentExecutionResult(true, "${stream.replaceFirstChar { it.uppercase() }} volume set to ${percent.coerceIn(0, 100)}%")
         } catch (_: SecurityException) {
             AgentExecutionResult(false, "Volume change blocked by Do Not Disturb policy. Open Sound settings to adjust.")
