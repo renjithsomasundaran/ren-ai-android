@@ -1,0 +1,6 @@
+{
+  "name": "REN AI",
+  "description": "Personal intelligent mobile agent for Malayalam & English voice/text commands, device actions, job search assistance, productivity, content creation, and local memory.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

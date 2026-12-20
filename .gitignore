@@ -1,0 +1,62 @@
+# IDE & OS files
+*.iml
+.gradle/
+.kotlin/
+.idea/
+.DS_Store
+Thumbs.db
+*.swp
+*~
+
+# Local environment & secret files (never commit real credentials)
+.env
+.env.*
+!.env.example
+local.properties
+/local.properties
+*.pem
+*.key
+*.p12
+*.pfx
+service-account*.json
+*credentials*.json
+google-services-private*.json
+
+# Firebase project configuration (keep real files local; use *.example templates in git)
+app/google-services.json
+app/src/main/res/values/firebase_applet_config.xml
+
+# Signing keystores & encoded copies (NEVER commit keystores to GitHub)
+*.jks
+*.keystore
+*.keystore.base64
+debug.keystore
+debug.keystore.base64
+my-upload-key.jks
+key.properties
+
+# Android build outputs & artifacts
+/build/
+app/build/
+.build-outputs/
+.android-preview/
+captures/
+/captures
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+*.ap_
+*.dex
+*.idsig
+*.hprof
+output-metadata.json
+
+# Logs & local app databases / exported user data
+*.log
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.preferences_pb
+*.bak
