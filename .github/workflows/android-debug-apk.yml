@@ -10,31 +10,106 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-debug-apk:
     name: Test & Build Debug APK (v1.0.0)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    defaults:
+      run:
+        shell: bash
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
+      - name: Set up JDK 21 (AGP 9.1.1 / Gradle 9.3.1 / Kotlin 2.4.21 / Robolectric 4.16.1)
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Configure preinstalled Android SDK & required packages (API 37.0)
+        run: |
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          if [ -z "$SDK_ROOT" ] || [ ! -d "$SDK_ROOT" ]; then
+            echo "::error::Preinstalled Android SDK not found on runner (ANDROID_SDK_ROOT / ANDROID_HOME unset or missing)."
+            exit 1
+          fi
+
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+
+          # Locate the preinstalled cmdline-tools sdkmanager without downgrading it
+          if [ -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
+            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          elif command -v sdkmanager >/dev/null 2>&1; then
+            SDKMANAGER="$(command -v sdkmanager)"
+          else
+            SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -maxdepth 3 -type f -name sdkmanager 2>/dev/null | sort -V | tail -n 1 || true)"
+          fi
+
+          if [ -z "$SDKMANAGER" ] || [ ! -x "$SDKMANAGER" ]; then
+            echo "::error::Android sdkmanager not found under $SDK_ROOT."
+            exit 1
+          fi
+
+          SDKMANAGER_BIN_DIR="$(dirname "$SDKMANAGER")"
+          echo "$SDKMANAGER_BIN_DIR" >> "$GITHUB_PATH"
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+
+          echo "Using Android SDK at: $SDK_ROOT"
+          echo "Using sdkmanager at: $SDKMANAGER"
+          "$SDKMANAGER" --version || true
+          echo "Preinstalled platforms:"
+          ls -1 "$SDK_ROOT/platforms" 2>/dev/null || echo "  (none)"
+          echo "Preinstalled build-tools:"
+          ls -1 "$SDK_ROOT/build-tools" 2>/dev/null || echo "  (none)"
+
+          # Accept SDK licenses safely (avoid failing on yes's benign SIGPIPE 141 under pipefail)
+          (yes || true) | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null
+
+          # Match app/build.gradle.kts: compileSdk { version = release(37) { minorApiLevel = 0 } }
+          REQUIRED_PLATFORM="platforms;android-37.0"
+          REQUIRED_BUILD_TOOLS="build-tools;37.0.0"
+          PACKAGES=()
+
+          if [ ! -d "$SDK_ROOT/platform-tools" ]; then
+            PACKAGES+=("platform-tools")
+          fi
+          if [ ! -d "$SDK_ROOT/platforms/android-37.0" ]; then
+            PACKAGES+=("$REQUIRED_PLATFORM")
+          fi
+          if [ ! -d "$SDK_ROOT/build-tools/37.0.0" ]; then
+            PACKAGES+=("$REQUIRED_BUILD_TOOLS")
+          fi
+
+          if [ ${#PACKAGES[@]} -gt 0 ]; then
+            echo "Installing missing Android SDK packages: ${PACKAGES[*]}"
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "${PACKAGES[@]}"
+          else
+            echo "All required Android SDK packages are already preinstalled."
+          fi
+
+          echo "Installed platforms:"
+          ls -1 "$SDK_ROOT/platforms"
+          echo "Installed build-tools:"
+          ls -1 "$SDK_ROOT/build-tools"
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '9.3.1'
 
       - name: Ensure debug keystore exists
         run: |
           if [ ! -f debug.keystore ]; then
-            keytool -genkeypair -v \
+            keytool -genkeypair \
               -keystore debug.keystore \
               -storepass android \
               -alias androiddebugkey \
@@ -51,20 +126,34 @@ jobs:
           FIREBASE_RECAPTCHA_SITE_KEY: ${{ secrets.FIREBASE_RECAPTCHA_SITE_KEY }}
         run: |
           if [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
-            echo "$GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > app/google-services.json
-            echo "Restored app/google-services.json from secret."
+            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '\r\n ' | base64 --decode > app/google-services.json
+            python3 - <<'PY'
+          import json
+          with open("app/google-services.json", "r", encoding="utf-8") as f:
+              data = json.load(f)
+          if "project_info" not in data or "client" not in data:
+              raise SystemExit("Decoded google-services.json is missing required Firebase fields.")
+          PY
+            echo "Restored and validated app/google-services.json from repository secret."
           else
             echo "No GOOGLE_SERVICES_JSON_BASE64 secret set; building without live Firebase config (app still opens safely)."
           fi
 
           if [ -n "$FIREBASE_RECAPTCHA_SITE_KEY" ]; then
-            cat > app/src/main/res/values/firebase_applet_config.xml <<EOF
-          <?xml version="1.0" encoding="utf-8"?>
-          <resources>
-              <string name="firebase_appcheck_site_key" translatable="false">${FIREBASE_RECAPTCHA_SITE_KEY}</string>
-          </resources>
-          EOF
-            echo "Generated firebase_applet_config.xml from secret."
+            python3 - <<'PY'
+          import os
+          from xml.sax.saxutils import escape
+          key = escape(os.environ["FIREBASE_RECAPTCHA_SITE_KEY"].strip())
+          xml = (
+              '<?xml version="1.0" encoding="utf-8"?>\n'
+              '<resources>\n'
+              f'    <string name="firebase_appcheck_site_key" translatable="false">{key}</string>\n'
+              '</resources>\n'
+          )
+          with open("app/src/main/res/values/firebase_applet_config.xml", "w", encoding="utf-8") as f:
+              f.write(xml)
+          PY
+            echo "Generated firebase_applet_config.xml from repository secret."
           fi
 
       - name: Ensure Gradle wrapper is executable
@@ -75,15 +164,25 @@ jobs:
 
       - name: Run unit & Robolectric tests and build debug APK
         run: |
-          if [ -f gradlew ]; then
-            ./gradlew :app:testDebugUnitTest :app:assembleDebug --stacktrace
+          if [ -x ./gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
+            ./gradlew :app:testDebugUnitTest :app:assembleDebug --stacktrace --no-daemon
           else
-            gradle :app:testDebugUnitTest :app:assembleDebug --stacktrace
+            echo "Gradle wrapper missing or incomplete; using Gradle 9.3.1 from setup-gradle."
+            gradle :app:testDebugUnitTest :app:assembleDebug --stacktrace --no-daemon
           fi
+
+      - name: Verify debug APK output
+        run: |
+          APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
+          if [ ! -f "$APK_PATH" ]; then
+            echo "::error::Expected debug APK not found at $APK_PATH"
+            exit 1
+          fi
+          ls -lh "$APK_PATH"
 
       - name: Upload test reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: REN-AI-v1.0.0-test-reports
           path: app/build/reports/tests/testDebugUnitTest/
@@ -91,8 +190,9 @@ jobs:
           retention-days: 14
 
       - name: Upload debug APK artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: REN-AI-v1.0.0-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
           retention-days: 30
