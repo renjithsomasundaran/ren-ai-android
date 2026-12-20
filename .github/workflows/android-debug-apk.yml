@@ -106,9 +106,16 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
-      - name: Ensure debug keystore exists
+      - name: Restore or generate debug keystore
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
-          if [ ! -f debug.keystore ]; then
+          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > debug.keystore
+            keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey >/dev/null
+            echo "Restored persistent debug.keystore from repository secret."
+          elif [ ! -f debug.keystore ]; then
+            echo "::warning::DEBUG_KEYSTORE_BASE64 secret not set; generating a temporary debug.keystore. Set this secret for a consistent signing key across CI builds."
             keytool -genkeypair \
               -keystore debug.keystore \
               -storepass android \
@@ -171,14 +178,74 @@ jobs:
             gradle :app:testDebugUnitTest :app:assembleDebug --stacktrace --no-daemon
           fi
 
-      - name: Verify debug APK output
+      - name: Align & sign universal APK with v1, v2, and v3 schemes
         run: |
-          APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
-          if [ ! -f "$APK_PATH" ]; then
-            echo "::error::Expected debug APK not found at $APK_PATH"
+          RAW_APK="app/build/outputs/apk/debug/app-debug.apk"
+          ALIGNED_APK="app/build/outputs/apk/debug/renai-aligned.apk"
+          OUT_APK="app/build/outputs/apk/debug/REN-AI-v1.0.0-universal-debug.apk"
+
+          if [ ! -f "$RAW_APK" ]; then
+            echo "::error::Expected debug APK not found at $RAW_APK"
             exit 1
           fi
-          ls -lh "$APK_PATH"
+
+          BT_DIR="$(ls -d "$ANDROID_SDK_ROOT/build-tools/"* | sort -V | tail -n 1)"
+          echo "Using build-tools: $BT_DIR"
+
+          "$BT_DIR/zipalign" -f -P 16 4 "$RAW_APK" "$ALIGNED_APK"
+          "$BT_DIR/apksigner" sign \
+            --ks debug.keystore \
+            --ks-pass pass:android \
+            --ks-key-alias androiddebugkey \
+            --key-pass pass:android \
+            --min-sdk-version 24 \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --out "$OUT_APK" \
+            "$ALIGNED_APK"
+          rm -f "$ALIGNED_APK"
+
+          echo "=== Verify v1 + v2 + v3 signatures (minSdk 21 check) ==="
+          "$BT_DIR/apksigner" verify --min-sdk-version 21 --verbose --print-certs "$OUT_APK"
+
+          echo "=== Verify Android 13 (API 33) signature ==="
+          "$BT_DIR/apksigner" verify --min-sdk-version 33 --verbose "$OUT_APK"
+
+          echo "=== Verify 4-byte & 16 KB alignment ==="
+          "$BT_DIR/zipalign" -c -P 16 4 "$OUT_APK"
+
+          echo "=== Verify APK metadata & universal ABIs ==="
+          "$BT_DIR/aapt2" dump badging "$OUT_APK" | grep -E "^(package:|minSdkVersion|targetSdkVersion|native-code:|application-debuggable|launchable-activity:)"
+
+          echo "=== Verify ZIP integrity & manifest compatibility ==="
+          python3 - <<'PY'
+          import zipfile, xml.etree.ElementTree as ET
+          apk_path = "app/build/outputs/apk/debug/REN-AI-v1.0.0-universal-debug.apk"
+          with zipfile.ZipFile(apk_path) as z:
+              bad = z.testzip()
+              assert bad is None, f"Corrupt zip entry: {bad}"
+              names = [i.filename for i in z.infolist()]
+              assert len(names) == len(set(names)), "Duplicate zip entries detected"
+              for abi in ("arm64-v8a", "armeabi-v7a", "x86", "x86_64"):
+                  assert any(n.startswith(f"lib/{abi}/") for n in names), f"Missing ABI: {abi}"
+              print(f"ZIP_AND_ABI_OK ({len(names)} entries)")
+
+          NS = "{http://schemas.android.com/apk/res/android}"
+          root = ET.parse("app/build/intermediates/merged_manifest/debug/processDebugMainManifest/AndroidManifest.xml").getroot()
+          app = root.find("application")
+          assert app.attrib.get(NS + "testOnly") != "true", "APK must not be marked testOnly"
+          assert root.attrib.get(NS + "sharedUserId") is None, "sharedUserId not supported on modern Android"
+          for tag in ("activity", "activity-alias", "service", "receiver"):
+              for el in app.findall(tag):
+                  if el.find("intent-filter") is not None:
+                      assert (NS + "exported") in el.attrib, f"Missing android:exported on {el.attrib.get(NS + 'name')}"
+          print("MANIFEST_CHECK_OK")
+          PY
+
+          (cd app/build/outputs/apk/debug && sha256sum REN-AI-v1.0.0-universal-debug.apk > SHA256SUMS.txt)
+          ls -lh "$OUT_APK" app/build/outputs/apk/debug/SHA256SUMS.txt
+          cat app/build/outputs/apk/debug/SHA256SUMS.txt
 
       - name: Upload test reports
         if: always()
@@ -193,6 +260,8 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: REN-AI-v1.0.0-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: |
+            app/build/outputs/apk/debug/REN-AI-v1.0.0-universal-debug.apk
+            app/build/outputs/apk/debug/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 30

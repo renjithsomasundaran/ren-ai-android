@@ -143,14 +143,16 @@ flowchart TD
 
 ### Install REN AI v1.0.0 on Your Personal Android Phone (Via GitHub Actions APK)
 1. Push/sync this project to a **private** GitHub repository.
-2. *(Optional for live Gemini AI)* In GitHub **Settings → Secrets and variables → Actions**, add:
-   - `GOOGLE_SERVICES_JSON_BASE64`: base64-encoded contents of your `app/google-services.json`.
+2. *(Optional)* In GitHub **Settings → Secrets and variables → Actions**, add:
+   - `DEBUG_KEYSTORE_BASE64`: base64-encoded `debug.keystore` so every CI run uses the same signing certificate (avoids certificate mismatch errors on reinstall/update).
+   - `GOOGLE_SERVICES_JSON_BASE64`: base64-encoded contents of your `app/google-services.json` (for live Gemini AI).
    - `FIREBASE_RECAPTCHA_SITE_KEY`: optional reCAPTCHA Enterprise site key for App Check.
 3. Open the **Actions** tab → **Build REN AI Debug APK** → open the latest successful run (or click **Run workflow**).
-4. Scroll to **Artifacts** and download **`REN-AI-v1.0.0-debug-apk`**. Extract the `.zip` on your phone (or transfer `app-debug.apk` via USB/Drive).
-5. Tap `app-debug.apk` to install. If prompted, allow **Install unknown apps** for your browser or file manager.
-6. Launch **REN AI**, grant optional Microphone/Notifications/Contacts permissions when prompted, and install the **Malayalam (India)** offline speech pack in *Settings → System → Languages / Speech Services* for best voice input.
-7. To uninstall at any time, long-press the **REN AI** icon → **Uninstall** (all local data is removed automatically).
+4. Scroll to **Artifacts** and download **`REN-AI-v1.0.0-debug-apk`**. Extract the `.zip` on your phone (or transfer `REN-AI-v1.0.0-universal-debug.apk` via USB/Drive) and optionally compare its SHA-256 against `SHA256SUMS.txt`.
+5. Tap `REN-AI-v1.0.0-universal-debug.apk` to install. If prompted, allow **Install unknown apps** for your browser or file manager.
+6. If Samsung My Files still displays *"App not installed"*, check **Secure Folder / Work Profile / Dual Messenger** for any earlier copy, ensure at least **500 MB** of free storage, or connect via USB and run `adb install -r REN-AI-v1.0.0-universal-debug.apk` to see the exact system `INSTALL_FAILED_*` reason code (keep Google Play Protect enabled).
+7. Launch **REN AI**, grant optional Microphone/Notifications/Contacts permissions when prompted, and install the **Malayalam (India)** offline speech pack in *Settings → System → Languages / Speech Services* for best voice input.
+8. To uninstall at any time, long-press the **REN AI** icon → **Uninstall** (all local data is removed automatically).
 
 ---
 
